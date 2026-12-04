@@ -91,6 +91,7 @@ button {
   min-height: 120px;
   resize: vertical;
   overflow-y: auto;
+  box-sizing: border-box;
 }
 
 
