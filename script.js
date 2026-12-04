@@ -68,6 +68,30 @@ const titleInput = document.getElementById("titleInput");
 const groupInput = document.getElementById("groupInput");
 const categoryCheckboxes = document.querySelectorAll(".category-checkbox");
 const bodyInput = document.getElementById("bodyInput");
+function updateBodyInputMinHeight() {
+  // 現在ユーザーが広げている高さを覚える
+  const currentHeight = bodyInput.getBoundingClientRect().height;
+
+  // 内容だけで必要な高さを測る
+  bodyInput.style.height = "auto";
+  bodyInput.style.minHeight = "0";
+
+  const contentHeight = bodyInput.scrollHeight;
+
+  // 最低でも120px、文章が多ければ文章分の高さを最低値にする
+  const minimumHeight = Math.max(120, contentHeight);
+
+  bodyInput.style.minHeight = `${minimumHeight}px`;
+
+  // 手動で大きくしていた場合は、その大きさを維持する
+  bodyInput.style.height =
+    `${Math.max(currentHeight, minimumHeight)}px`;
+}
+
+bodyInput.addEventListener("input", () => {
+  updateBodyInputMinHeight();
+});
+
 const addMemoButton = document.getElementById("addMemoButton");
 const editMemoButton = document.getElementById("editMemoButton");
 const cancelEditButton = document.getElementById("cancelEditButton");
