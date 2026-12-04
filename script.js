@@ -886,11 +886,17 @@ function startEditMemo() {
   bodyInput.value = memo.body;
   setSelectedCategories(getMemoCategories(memo));
 
-  updateBodyInputMinHeight();
+
 
   addMemoButton.textContent = "更新";
 
   openForm();
+  
+  requestAnimationFrame(() => {
+    updateBodyInputMinHeight();
+  });
+
+
   renderMemoList();
 
   newMemoForm.scrollIntoView({
