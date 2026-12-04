@@ -276,6 +276,9 @@ function clearMemoForm() {
   groupInput.value = "";
   bodyInput.value = "";
   setSelectedCategories([]);
+
+  bodyInput.style.height = "120px";
+  bodyInput.style.minHeight = "120px";
 }
 
 // ログイン中のユーザー専用のメモ保存場所
@@ -882,6 +885,8 @@ function startEditMemo() {
   groupInput.value = memo.group || "";
   bodyInput.value = memo.body;
   setSelectedCategories(getMemoCategories(memo));
+
+  updateBodyInputMinHeight();
 
   addMemoButton.textContent = "更新";
 
