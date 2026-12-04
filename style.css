@@ -308,3 +308,30 @@ button:disabled {
   font-weight: bold;
   list-style: none;
 }
+
+
+/* v8: 子項目は同じ親の中だけで並べ替え可能 */
+.memo-group-title[draggable="true"] {
+  cursor: grab;
+}
+
+.memo-group-title[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.memo-child-item.child-reorder-mode {
+  cursor: grab !important;
+}
+
+.memo-child-item.child-reorder-mode:active {
+  cursor: grabbing !important;
+}
+
+.memo-child-item.dragging-child {
+  opacity: 0.35;
+}
+
+.memo-group-items > .drag-placeholder {
+  margin-left: 0;
+  height: 38px;
+}

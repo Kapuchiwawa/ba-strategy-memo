@@ -50,6 +50,10 @@ let draggedMemoId = null;
 let draggedMemoIds = [];
 let draggedBlockKey = null;
 
+// 子項目を同じ親の中だけで並べ替えるための状態
+let draggedChildMemoId = null;
+let draggedChildGroupName = null;
+
 let placeholderElement = null;
 
 const COLLAPSED_GROUPS_STORAGE_KEY = "collapsedMemoGroups";
@@ -369,20 +373,24 @@ function createMemoItem(memo, isChild = false) {
   return li;
 }
 
-function setupBlockDrag(blockElement, blockKey, memoIds) {
+function setupBlockDrag(dragElement, blockKey, memoIds, visualElement = dragElement) {
   if (!isReorderMode || currentSort !== "manual") {
-    blockElement.draggable = false;
+    dragElement.draggable = false;
     return;
   }
 
-  blockElement.draggable = true;
-  blockElement.classList.add("reorder-mode");
+  dragElement.draggable = true;
+  visualElement.classList.add("reorder-mode");
 
-  blockElement.addEventListener("dragstart", (event) => {
+  dragElement.addEventListener("dragstart", (event) => {
     if (!isReorderMode || currentSort !== "manual") {
       event.preventDefault();
       return;
     }
+
+    // 親をドラッグしている間は、子項目のドラッグ状態を使わない
+    draggedChildMemoId = null;
+    draggedChildGroupName = null;
 
     draggedBlockKey = blockKey;
     draggedMemoIds = [...memoIds];
@@ -391,10 +399,10 @@ function setupBlockDrag(blockElement, blockKey, memoIds) {
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", blockKey);
 
-    blockElement.classList.add("dragging");
+    visualElement.classList.add("dragging");
   });
 
-  blockElement.addEventListener("dragend", () => {
+  dragElement.addEventListener("dragend", () => {
     draggedBlockKey = null;
     draggedMemoIds = [];
     draggedMemoId = null;
@@ -403,6 +411,194 @@ function setupBlockDrag(blockElement, blockKey, memoIds) {
     document.querySelectorAll(".memo-block.dragging").forEach((item) => {
       item.classList.remove("dragging");
     });
+  });
+}
+
+function getDragAfterChild(container, y) {
+  const childItems = Array.from(
+    container.querySelectorAll(".memo-child-item:not(.dragging-child)")
+  );
+
+  const result = childItems.reduce(
+    (closest, child) => {
+      const box = child.getBoundingClientRect();
+      const offset = y - box.top - box.height / 2;
+
+      if (offset < 0 && offset > closest.offset) {
+        return {
+          offset: offset,
+          element: child
+        };
+      }
+
+      return closest;
+    },
+    {
+      offset: Number.NEGATIVE_INFINITY,
+      element: null
+    }
+  );
+
+  return result.element;
+}
+
+async function saveChildOrderWithinGroup(groupName, orderIds) {
+  const visibleGroupMemos = sortMemos(
+    memos.filter((memo) => {
+      return isMemoVisible(memo) && getMemoGroup(memo) === groupName;
+    })
+  );
+
+  if (orderIds.length !== visibleGroupMemos.length) {
+    return;
+  }
+
+  const memoMap = new Map();
+
+  visibleGroupMemos.forEach((memo) => {
+    memoMap.set(memo.id, memo);
+  });
+
+  const baseOrder = Date.now();
+  const orderValues = visibleGroupMemos.map((memo, index) => {
+    return memo.sortOrder ?? getTimeValue(memo.createdAt) ?? (baseOrder + index);
+  });
+
+  await Promise.all(
+    orderIds.map((memoId, index) => {
+      const memo = memoMap.get(memoId);
+
+      if (!memo) {
+        return Promise.resolve();
+      }
+
+      const newSortOrder = orderValues[index];
+      memo.sortOrder = newSortOrder;
+
+      return updateDoc(doc(db, "users", currentUser.uid, "memos", memoId), {
+        sortOrder: newSortOrder
+      });
+    })
+  );
+
+  selectedMemoId = draggedChildMemoId || selectedMemoId;
+  renderMemoList();
+}
+
+function setupChildDrag(childElement, memo, groupName) {
+  if (!isReorderMode || currentSort !== "manual") {
+    childElement.draggable = false;
+    return;
+  }
+
+  childElement.draggable = true;
+  childElement.classList.add("child-reorder-mode");
+
+  childElement.addEventListener("dragstart", (event) => {
+    if (!isReorderMode || currentSort !== "manual") {
+      event.preventDefault();
+      return;
+    }
+
+    // 親ブロック側のdragstartまで伝わると、グループ全体の移動になってしまう
+    event.stopPropagation();
+
+    draggedBlockKey = null;
+    draggedMemoIds = [];
+    draggedMemoId = memo.id;
+    draggedChildMemoId = memo.id;
+    draggedChildGroupName = groupName;
+
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", memo.id);
+
+    childElement.classList.add("dragging-child");
+  });
+
+  childElement.addEventListener("dragend", (event) => {
+    event.stopPropagation();
+
+    draggedChildMemoId = null;
+    draggedChildGroupName = null;
+    draggedMemoId = null;
+    removePlaceholder();
+
+    document.querySelectorAll(".memo-child-item.dragging-child").forEach((item) => {
+      item.classList.remove("dragging-child");
+    });
+  });
+}
+
+function setupGroupChildDropZone(groupItems, groupName) {
+  groupItems.addEventListener("dragover", (event) => {
+    if (
+      !isReorderMode
+      || currentSort !== "manual"
+      || !draggedChildMemoId
+      || draggedChildGroupName !== groupName
+    ) {
+      return;
+    }
+
+    // 子項目の並べ替えは、この親の中だけで完結させる
+    event.preventDefault();
+    event.stopPropagation();
+
+    const placeholder = getPlaceholderElement();
+    const afterElement = getDragAfterChild(groupItems, event.clientY);
+
+    if (afterElement === null) {
+      groupItems.appendChild(placeholder);
+    } else {
+      groupItems.insertBefore(placeholder, afterElement);
+    }
+  });
+
+  groupItems.addEventListener("drop", async (event) => {
+    if (
+      !isReorderMode
+      || currentSort !== "manual"
+      || !draggedChildMemoId
+      || draggedChildGroupName !== groupName
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const placeholder = getPlaceholderElement();
+
+    if (placeholder.parentNode !== groupItems) {
+      return;
+    }
+
+    const movedMemoId = draggedChildMemoId;
+
+    const newOrderIds = Array.from(groupItems.children).flatMap((child) => {
+      if (child.classList.contains("drag-placeholder")) {
+        return [movedMemoId];
+      }
+
+      if (child.classList.contains("memo-child-item")) {
+        const memoId = child.dataset.memoId;
+
+        if (memoId && memoId !== movedMemoId) {
+          return [memoId];
+        }
+      }
+
+      return [];
+    });
+
+    removePlaceholder();
+
+    try {
+      await saveChildOrderWithinGroup(groupName, newOrderIds);
+    } catch (error) {
+      console.error(error);
+      alert("子項目の並び替えの保存に失敗しました。");
+    }
   });
 }
 
@@ -495,8 +691,12 @@ function renderMemoList() {
     groupItems.setAttribute("aria-hidden", String(isCollapsed));
 
     block.memos.forEach((memo) => {
-      groupItems.appendChild(createMemoItem(memo, true));
+      const childItem = createMemoItem(memo, true);
+      setupChildDrag(childItem, memo, block.groupName);
+      groupItems.appendChild(childItem);
     });
+
+    setupGroupChildDropZone(groupItems, block.groupName);
 
     const toggleGroup = () => {
       if (isReorderMode) {
@@ -528,7 +728,8 @@ function renderMemoList() {
     groupBlock.appendChild(groupTitle);
     groupBlock.appendChild(groupItems);
 
-    setupBlockDrag(groupBlock, block.key, memoIds);
+    // グループ全体を動かすときは、親タイトル部分をドラッグする
+    setupBlockDrag(groupTitle, block.key, memoIds, groupBlock);
     memoList.appendChild(groupBlock);
   });
 
@@ -819,6 +1020,8 @@ function updateReorderUI() {
     draggedMemoId = null;
     draggedMemoIds = [];
     draggedBlockKey = null;
+    draggedChildMemoId = null;
+    draggedChildGroupName = null;
     removePlaceholder();
 
     reorderButton.classList.add("hidden");
@@ -855,6 +1058,8 @@ function finishReorderMode() {
   draggedMemoId = null;
   draggedMemoIds = [];
   draggedBlockKey = null;
+  draggedChildMemoId = null;
+  draggedChildGroupName = null;
 
   updateReorderUI();
   renderMemoList();
