@@ -47,8 +47,13 @@ let currentSort = localStorage.getItem("memoSort") || "manual";
 
 let isReorderMode = false;
 let draggedMemoId = null;
+let draggedMemoIds = [];
+let draggedBlockKey = null;
 
 let placeholderElement = null;
+
+const COLLAPSED_GROUPS_STORAGE_KEY = "collapsedMemoGroups";
+let collapsedGroups = loadCollapsedGroups();
 
 const memoList = document.getElementById("memoList");
 const memoTitle = document.getElementById("memoTitle");
@@ -139,6 +144,87 @@ function getMemoCategories(memo) {
 
 function getMemoGroup(memo) {
   return String(memo.group || "").trim();
+}
+
+function loadCollapsedGroups() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY) || "[]"
+    );
+
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch (error) {
+    console.warn("折りたたみ状態の読み込みに失敗しました。", error);
+    return new Set();
+  }
+}
+
+function saveCollapsedGroups() {
+  localStorage.setItem(
+    COLLAPSED_GROUPS_STORAGE_KEY,
+    JSON.stringify(Array.from(collapsedGroups))
+  );
+}
+
+function buildMemoBlocks(sortedMemos) {
+  const groupedMemos = new Map();
+
+  sortedMemos.forEach((memo) => {
+    const groupName = getMemoGroup(memo);
+
+    if (groupName === "") {
+      return;
+    }
+
+    if (!groupedMemos.has(groupName)) {
+      groupedMemos.set(groupName, []);
+    }
+
+    groupedMemos.get(groupName).push(memo);
+  });
+
+  const addedGroups = new Set();
+  const blocks = [];
+
+  sortedMemos.forEach((memo) => {
+    const groupName = getMemoGroup(memo);
+
+    if (groupName === "") {
+      blocks.push({
+        key: `memo:${memo.id}`,
+        groupName: "",
+        memos: [memo]
+      });
+      return;
+    }
+
+    if (addedGroups.has(groupName)) {
+      return;
+    }
+
+    addedGroups.add(groupName);
+    blocks.push({
+      key: `group:${groupName}`,
+      groupName: groupName,
+      memos: groupedMemos.get(groupName) || []
+    });
+  });
+
+  return blocks;
+}
+
+function setBlockMemoIds(element, memoIds) {
+  element.dataset.memoIds = JSON.stringify(memoIds);
+}
+
+function getBlockMemoIds(element) {
+  try {
+    const memoIds = JSON.parse(element.dataset.memoIds || "[]");
+    return Array.isArray(memoIds) ? memoIds : [];
+  } catch (error) {
+    console.warn("並び替え用IDの読み込みに失敗しました。", error);
+    return [];
+  }
 }
 
 function getSelectedCategories() {
@@ -253,6 +339,73 @@ function isMemoVisible(memo) {
   return getMemoCategories(memo).includes(selectedCategory);
 }
 
+function createMemoItem(memo, isChild = false) {
+  const li = document.createElement("li");
+  const titleArea = document.createElement("span");
+
+  li.className = "memo-item";
+  li.dataset.memoId = memo.id;
+
+  if (isChild) {
+    li.classList.add("memo-child-item");
+  }
+
+  titleArea.className = "memo-item-title";
+  titleArea.textContent = memo.title;
+  li.appendChild(titleArea);
+
+  if (memo.id === editingMemoId) {
+    li.classList.add("editing");
+  }
+
+  li.addEventListener("click", () => {
+    if (isReorderMode) {
+      return;
+    }
+
+    showMemo(memo.id);
+  });
+
+  return li;
+}
+
+function setupBlockDrag(blockElement, blockKey, memoIds) {
+  if (!isReorderMode || currentSort !== "manual") {
+    blockElement.draggable = false;
+    return;
+  }
+
+  blockElement.draggable = true;
+  blockElement.classList.add("reorder-mode");
+
+  blockElement.addEventListener("dragstart", (event) => {
+    if (!isReorderMode || currentSort !== "manual") {
+      event.preventDefault();
+      return;
+    }
+
+    draggedBlockKey = blockKey;
+    draggedMemoIds = [...memoIds];
+    draggedMemoId = memoIds[0] || null;
+
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", blockKey);
+
+    blockElement.classList.add("dragging");
+  });
+
+  blockElement.addEventListener("dragend", () => {
+    draggedBlockKey = null;
+    draggedMemoIds = [];
+    draggedMemoId = null;
+    removePlaceholder();
+
+    document.querySelectorAll(".memo-block.dragging").forEach((item) => {
+      item.classList.remove("dragging");
+    });
+  });
+}
+
 function renderMemoList() {
   if (!currentUser) {
     showLoginMessage();
@@ -282,82 +435,101 @@ function renderMemoList() {
     selectedMemoId = sortedMemos[0].id;
   }
 
-  const groupedMemos = new Map();
+  const blocks = buildMemoBlocks(sortedMemos);
 
-  sortedMemos.forEach((memo) => {
-    const groupName = getMemoGroup(memo);
-
-    if (!groupedMemos.has(groupName)) {
-      groupedMemos.set(groupName, []);
-    }
-
-    groupedMemos.get(groupName).push(memo);
-  });
-
-  groupedMemos.forEach((groupMemos, groupName) => {
-    if (groupName !== "") {
-      const groupTitle = document.createElement("li");
-
-      groupTitle.className = "memo-group-title";
-      groupTitle.textContent = groupName;
-
-      memoList.appendChild(groupTitle);
-    }
-
-    groupMemos.forEach((memo) => {
-      const li = document.createElement("li");
-      const titleArea = document.createElement("span");
-
-      li.className = "memo-item";
-      li.dataset.memoId = memo.id;
-
-      titleArea.className = "memo-item-title";
-      titleArea.textContent = memo.title;
-      li.appendChild(titleArea);
-
-      if (isReorderMode && currentSort === "manual") {
-        li.draggable = true;
-        li.classList.add("reorder-mode");
-      } else {
-        li.draggable = false;
-      }
-
-      if (memo.id === editingMemoId) {
-        li.classList.add("editing");
-      }
-
-      li.addEventListener("click", () => {
-        if (isReorderMode) {
-          return;
-        }
-
-        showMemo(memo.id);
-      });
-
-      li.addEventListener("dragstart", (event) => {
-        if (!isReorderMode || currentSort !== "manual") {
-          event.preventDefault();
-          return;
-        }
-
-        draggedMemoId = memo.id;
-        event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", memo.id);
-
-        li.classList.add("dragging");
-      });
-
-      li.addEventListener("dragend", () => {
-        draggedMemoId = null;
-        removePlaceholder();
-
-        document.querySelectorAll(".memo-item.dragging").forEach((item) => {
-          item.classList.remove("dragging");
-        });
-      });
-
-      memoList.appendChild(li);
+  blocks.forEach((block) => {
+    const memoIds = block.memos.map((memo) => {
+      return memo.id;
     });
+
+    if (block.groupName === "") {
+      const memo = block.memos[0];
+      const memoElement = createMemoItem(memo, false);
+
+      memoElement.classList.add("memo-block", "memo-single-block");
+      memoElement.dataset.blockKey = block.key;
+      setBlockMemoIds(memoElement, memoIds);
+      setupBlockDrag(memoElement, block.key, memoIds);
+
+      memoList.appendChild(memoElement);
+      return;
+    }
+
+    const groupBlock = document.createElement("li");
+    const groupTitle = document.createElement("div");
+    const arrow = document.createElement("span");
+    const groupNameArea = document.createElement("span");
+    const countArea = document.createElement("span");
+    const groupItems = document.createElement("ul");
+
+    const isCollapsed = collapsedGroups.has(block.groupName);
+
+    groupBlock.className = "memo-block memo-group-block";
+    groupBlock.dataset.blockKey = block.key;
+    groupBlock.dataset.groupName = block.groupName;
+    setBlockMemoIds(groupBlock, memoIds);
+
+    if (isCollapsed) {
+      groupBlock.classList.add("collapsed");
+    }
+
+    groupTitle.className = "memo-group-title";
+    groupTitle.setAttribute("role", "button");
+    groupTitle.setAttribute("tabindex", "0");
+    groupTitle.setAttribute("aria-expanded", String(!isCollapsed));
+
+    arrow.className = "memo-group-arrow";
+    arrow.textContent = "▼";
+
+    groupNameArea.className = "memo-group-name";
+    groupNameArea.textContent = block.groupName;
+
+    countArea.className = "memo-group-count";
+    countArea.textContent = `${block.memos.length}件`;
+
+    groupTitle.appendChild(arrow);
+    groupTitle.appendChild(groupNameArea);
+    groupTitle.appendChild(countArea);
+
+    groupItems.className = "memo-group-items";
+    groupItems.setAttribute("aria-hidden", String(isCollapsed));
+
+    block.memos.forEach((memo) => {
+      groupItems.appendChild(createMemoItem(memo, true));
+    });
+
+    const toggleGroup = () => {
+      if (isReorderMode) {
+        return;
+      }
+
+      const willCollapse = !groupBlock.classList.contains("collapsed");
+      groupBlock.classList.toggle("collapsed", willCollapse);
+      groupTitle.setAttribute("aria-expanded", String(!willCollapse));
+      groupItems.setAttribute("aria-hidden", String(willCollapse));
+
+      if (willCollapse) {
+        collapsedGroups.add(block.groupName);
+      } else {
+        collapsedGroups.delete(block.groupName);
+      }
+
+      saveCollapsedGroups();
+    };
+
+    groupTitle.addEventListener("click", toggleGroup);
+    groupTitle.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleGroup();
+      }
+    });
+
+    groupBlock.appendChild(groupTitle);
+    groupBlock.appendChild(groupItems);
+
+    setupBlockDrag(groupBlock, block.key, memoIds);
+    memoList.appendChild(groupBlock);
   });
 
   showMemo(selectedMemoId);
@@ -379,12 +551,13 @@ function removePlaceholder() {
   }
 }
 
-function getDragAfterElement(container, y) {
-  const draggableElements = Array.from(
-    container.querySelectorAll(".memo-item:not(.dragging)")
-  );
+function getDragAfterBlock(container, y) {
+  const draggableBlocks = Array.from(container.children).filter((child) => {
+    return child.classList.contains("memo-block")
+      && !child.classList.contains("dragging");
+  });
 
-  const result = draggableElements.reduce(
+  const result = draggableBlocks.reduce(
     (closest, child) => {
       const box = child.getBoundingClientRect();
       const offset = y - box.top - box.height / 2;
@@ -407,7 +580,7 @@ function getDragAfterElement(container, y) {
   return result.element;
 }
 
-async function saveMemoOrderByIds(orderIds) {
+async function saveMemoOrderByIds(orderIds, selectedAfterMove = selectedMemoId) {
   const visibleMemos = memos.filter((memo) => {
     return isMemoVisible(memo);
   });
@@ -454,7 +627,7 @@ async function saveMemoOrderByIds(orderIds) {
     })
   );
 
-  selectedMemoId = draggedMemoId;
+  selectedMemoId = selectedAfterMove;
   renderMemoList();
 }
 
@@ -644,6 +817,8 @@ function updateReorderUI() {
   if (!isManualSort) {
     isReorderMode = false;
     draggedMemoId = null;
+    draggedMemoIds = [];
+    draggedBlockKey = null;
     removePlaceholder();
 
     reorderButton.classList.add("hidden");
@@ -678,6 +853,8 @@ function startReorderMode() {
 function finishReorderMode() {
   isReorderMode = false;
   draggedMemoId = null;
+  draggedMemoIds = [];
+  draggedBlockKey = null;
 
   updateReorderUI();
   renderMemoList();
@@ -692,14 +869,19 @@ sortSelect.addEventListener("change", () => {
 });
 
 memoList.addEventListener("dragover", (event) => {
-  if (!isReorderMode || currentSort !== "manual" || !draggedMemoId) {
+  if (
+    !isReorderMode
+    || currentSort !== "manual"
+    || !draggedBlockKey
+    || draggedMemoIds.length === 0
+  ) {
     return;
   }
 
   event.preventDefault();
 
   const placeholder = getPlaceholderElement();
-  const afterElement = getDragAfterElement(memoList, event.clientY);
+  const afterElement = getDragAfterBlock(memoList, event.clientY);
 
   if (afterElement === null) {
     memoList.appendChild(placeholder);
@@ -709,7 +891,12 @@ memoList.addEventListener("dragover", (event) => {
 });
 
 memoList.addEventListener("drop", async (event) => {
-  if (!isReorderMode || currentSort !== "manual" || !draggedMemoId) {
+  if (
+    !isReorderMode
+    || currentSort !== "manual"
+    || !draggedBlockKey
+    || draggedMemoIds.length === 0
+  ) {
     return;
   }
 
@@ -721,26 +908,32 @@ memoList.addEventListener("drop", async (event) => {
     return;
   }
 
+  const movedMemoIds = [...draggedMemoIds];
+  const movedBlockKey = draggedBlockKey;
+  const selectedAfterMove = movedMemoIds.includes(selectedMemoId)
+    ? selectedMemoId
+    : (movedMemoIds[0] || selectedMemoId);
+
   const newOrderIds = Array.from(memoList.children).flatMap((child) => {
     if (child.classList.contains("drag-placeholder")) {
-      return [draggedMemoId];
+      return movedMemoIds;
     }
 
-    if (child.classList.contains("memo-item")) {
-      const memoId = child.dataset.memoId;
-
-      if (memoId && memoId !== draggedMemoId) {
-        return [memoId];
-      }
+    if (!child.classList.contains("memo-block")) {
+      return [];
     }
 
-    return [];
+    if (child.dataset.blockKey === movedBlockKey) {
+      return [];
+    }
+
+    return getBlockMemoIds(child);
   });
 
   removePlaceholder();
 
   try {
-    await saveMemoOrderByIds(newOrderIds);
+    await saveMemoOrderByIds(newOrderIds, selectedAfterMove);
   } catch (error) {
     console.error(error);
     alert("並び替えの保存に失敗しました。");
