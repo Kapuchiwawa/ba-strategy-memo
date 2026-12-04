@@ -892,26 +892,9 @@ function startEditMemo() {
 
   openForm();
 
-  requestAnimationFrame(() => {
-    function updateBodyInputMinHeight() {
-      // 手動で広げた現在の高さを覚える
-      const currentHeight = bodyInput.getBoundingClientRect().height;
-
-      // 一度小さくして、本文そのものに必要な高さを測る
-      bodyInput.style.minHeight = "120px";
-      bodyInput.style.height = "0px";
-
-      const contentHeight = bodyInput.scrollHeight + 2;
-      const minimumHeight = Math.max(120, contentHeight);
-
-      // 本文より小さくできないようにする
-      bodyInput.style.minHeight = `${minimumHeight}px`;
-
-      // すでに手動で大きくしていた場合は、その大きさを維持
-      bodyInput.style.height =
-        `${Math.max(currentHeight, minimumHeight)}px`;
-    }
-  });
+requestAnimationFrame(() => {
+  updateBodyInputMinHeight();
+});
 
 
   renderMemoList();
